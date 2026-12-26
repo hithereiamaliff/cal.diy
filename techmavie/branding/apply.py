@@ -312,6 +312,12 @@ def build_code() -> None:
         ('DEFAULT_DARK_BRAND_COLOR = "#fafafa"', f'DEFAULT_DARK_BRAND_COLOR = "{BRAND_DARK}"'),
     ])
 
+    # The test mock needs the same colours: Next.js 16.4 type-checks it during the build (16.2 skipped it)
+    patch("packages/lib/__mocks__/constants.ts", [
+        ('DEFAULT_LIGHT_BRAND_COLOR: "#292929"', f'DEFAULT_LIGHT_BRAND_COLOR: "{BRAND_LIGHT}"'),
+        ('DEFAULT_DARK_BRAND_COLOR: "#fafafa"', f'DEFAULT_DARK_BRAND_COLOR: "{BRAND_DARK}"'),
+    ])
+
     # Logo component: keep the logo's real colours in dark mode (no invert)
     patch("packages/ui/components/logo/Logo.tsx", [
         ('"mx-auto w-9 dark:invert"', '"mx-auto w-9 rounded-md"'),
