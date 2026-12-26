@@ -17,7 +17,10 @@ import base64
 import hashlib
 import io
 import json
+import os
 import pathlib
+import re
+import subprocess
 import sys
 import urllib.request
 
@@ -34,6 +37,14 @@ BOOKING_URL = "https://book.techmavie.digital"
 NAVY = "#181F39"          # background colour of the official logo
 BRAND_LIGHT = "#2563eb"   # techmavie.digital primary (Tailwind blue-600)
 BRAND_DARK = "#3b82f6"    # blue-500 for dark theme contrast
+
+# Security: the lowest versions to build with. Anything upstream still pins below these is
+# raised at build time, like every other patch here. Once upstream's own version is newer,
+# the entry does nothing and can be deleted.
+MIN_VERSIONS = {
+    "next": "16.4.6",   # upstream's 16.2.3 and 16.4.3 both have open advisories
+    "sharp": "0.35.6",  # image library: fixed libvips, libheif and librsvg
+}
 
 ROOT = pathlib.Path(".")
 PUB = ROOT / "apps/web/public"
@@ -301,6 +312,12 @@ def build_code() -> None:
         ('DEFAULT_DARK_BRAND_COLOR = "#fafafa"', f'DEFAULT_DARK_BRAND_COLOR = "{BRAND_DARK}"'),
     ])
 
+    # The test mock needs the same colours: Next.js 16.4 type-checks it during the build (16.2 skipped it)
+    patch("packages/lib/__mocks__/constants.ts", [
+        ('DEFAULT_LIGHT_BRAND_COLOR: "#292929"', f'DEFAULT_LIGHT_BRAND_COLOR: "{BRAND_LIGHT}"'),
+        ('DEFAULT_DARK_BRAND_COLOR: "#fafafa"', f'DEFAULT_DARK_BRAND_COLOR: "{BRAND_DARK}"'),
+    ])
+
     # Logo component: keep the logo's real colours in dark mode (no invert)
     patch("packages/ui/components/logo/Logo.tsx", [
         ('"mx-auto w-9 dark:invert"', '"mx-auto w-9 rounded-md"'),
@@ -345,7 +362,6 @@ def build_code() -> None:
         ('    if (plan.id === "organization") {\n      return false;\n    }',
          '    if (plan.id === "organization" || plan.id === "team") {\n      return false;\n    }'),
     ])
-    import re
     badge_re = re.compile(r'("onboarding_plan_team_badge":\s*)"(?:[^"\\\\]|\\\\.)*"')
     for path in sorted((ROOT / "packages/i18n/locales").glob("*/common.json")):
         text = path.read_text()
@@ -432,8 +448,58 @@ def build_code() -> None:
     print(f"  patch  {len(locales)} locale files ({total} strings)")
 
 
+# ------------------------------------------------------------- versions -----
+def raise_versions() -> None:
+    """Apply MIN_VERSIONS to every package that goes into the image, then update yarn.lock."""
+    def number(version: str):
+        return tuple(int(part) for part in version.split("."))
+
+    web = ROOT / "apps/web/package.json"
+    manifests = [web] + [path for path in sorted((ROOT / "packages").rglob("package.json"))
+                         if "node_modules" not in path.parts]
+    raised = {}
+    for name, minimum in MIN_VERSIONS.items():
+        pin = re.compile(rf'("{re.escape(name)}":\s*")(\d+\.\d+\.\d+)(")')
+        for path in manifests:
+            text = path.read_text()
+            match = pin.search(text)
+            if match is None:
+                if path == web:
+                    fail(f"{path}: no exact {name} version found (upstream pins it differently now?)")
+                continue
+            if number(match[2]) < number(minimum):
+                path.write_text(pin.sub(rf"\g<1>{minimum}\g<3>", text))
+                raised[name] = minimum
+                print(f"  raise  {path} {name} {match[2]} -> {minimum}")
+    if not raised:
+        print("  raise  nothing to do, upstream is already new enough")
+        return
+
+    if "sharp" in raised:
+        # sharp 0.35 dropped "avif" and "jpg" from its list of format names, so upstream's
+        # switch over them no longer compiles. It reports those as "heif" and "jpeg", before
+        # and after, so only the type changes here.
+        patch("packages/lib/server/imageUtils.ts", [
+            ("switch (meta?.format) {", "switch (meta?.format as string | undefined) {"),
+        ])
+
+    # Only yarn.lock changes here; the Docker build does the real install. The global cache
+    # keeps the downloads out of .yarn/, which is copied into the image.
+    yarn = re.search(r"^yarnPath:\s*(\S+)", (ROOT / ".yarnrc.yml").read_text(), re.MULTILINE)
+    if yarn is None:
+        fail(".yarnrc.yml: yarnPath not found")
+    subprocess.run(["node", yarn[1], "install", "--mode=update-lockfile", "--no-immutable"],
+                   check=True, env={**os.environ, "YARN_ENABLE_GLOBAL_CACHE": "true"})
+    lock = (ROOT / "yarn.lock").read_text()
+    for name, minimum in raised.items():
+        if f'resolution: "{name}@npm:{minimum}"' not in lock:
+            fail(f"yarn.lock: {name} {minimum} is missing after the update")
+    print("  raise  yarn.lock updated")
+
+
 if __name__ == "__main__":
     print("TechMavie Booking branding")
     build_images()
     build_code()
+    raise_versions()
     print("Branding applied OK")

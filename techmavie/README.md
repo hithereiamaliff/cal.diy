@@ -11,7 +11,7 @@ the CI builds patch them inside the build only. That keeps
 
 | File | Purpose |
 |---|---|
-| `techmavie/branding/apply.py` | Crops/resizes the official logo into every logo/icon slot and patches app name, company, support email, links, brand colours, web manifest and UI text |
+| `techmavie/branding/apply.py` | Crops/resizes the official logo into every logo/icon slot and patches app name, company, support email, links, brand colours, web manifest and UI text. Also raises Next.js and sharp to patched versions (see "Security versions") |
 | `.github/workflows/techmavie-build-image.yml` | Runs the branding step, builds the Docker image, pushes to `ghcr.io/hithereiamaliff/cal.diy` |
 | `.github/workflows/techmavie-build-api-image.yml` | Builds Cal API v2 (`apps/api/v2/Dockerfile`, Redis TLS made opt-in during the build) and pushes to `ghcr.io/hithereiamaliff/cal.diy-api` — needed by the Cal.com MCP |
 | `techmavie/API-V2.md` | How API v2 runs on the VPS: compose services, nginx route, API key, verification |
@@ -33,6 +33,17 @@ update the file on techmavie.digital and then update `LOGO_SHA256` in `apply.py`
 
 Images are tagged `latest`, `sha-<commit>` and a timestamp, so you can roll back by
 pinning a previous tag in `/opt/calcom/docker-compose.yml` (pin both images to the same commit).
+
+## Security versions
+
+Upstream can be slower than the security advisories, so `apply.py` has a `MIN_VERSIONS` list
+(Next.js and sharp). During the build, any package that goes into the image and is pinned below
+those versions is raised to them, and `yarn.lock` is updated to match. "Sync fork" still works:
+once upstream's version is newer, the entry does nothing.
+
+To check a version, POST `{"next":["<version>"]}` to
+`https://registry.npmjs.org/-/npm/v1/security/advisories/bulk`: `{}` means no known advisories.
+To move to a newer one, change the number in `MIN_VERSIONS` and push.
 
 ## HitPay prices with sen
 
