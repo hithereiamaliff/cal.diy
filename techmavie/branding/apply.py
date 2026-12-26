@@ -469,6 +469,14 @@ def raise_versions() -> None:
         print("  raise  nothing to do, upstream is already new enough")
         return
 
+    if "sharp" in raised:
+        # sharp 0.35 dropped "avif" and "jpg" from its list of format names, so upstream's
+        # switch over them no longer compiles. It reports those as "heif" and "jpeg", before
+        # and after, so only the type changes here.
+        patch("packages/lib/server/imageUtils.ts", [
+            ("switch (meta?.format) {", "switch (meta?.format as string | undefined) {"),
+        ])
+
     # Only yarn.lock changes here; the Docker build does the real install. The global cache
     # keeps the downloads out of .yarn/, which is copied into the image.
     yarn = re.search(r"^yarnPath:\s*(\S+)", (ROOT / ".yarnrc.yml").read_text(), re.MULTILINE)
